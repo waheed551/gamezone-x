@@ -1,1 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GameZone X — Neon Pulse Runner</title>
+  <style>
+    :root {
+      --bg: #070913;
+      --panel: rgba(15, 23, 42, 0.78);
+      --cyan: #22d3ee;
+      --pink: #f43f5e;
+      --lime: #a3e635;
+      --text: #f8fafc;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    body {
+      background: radial-gradient(circle at top, #111836 0%, var(--bg) 70%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      overflow: hidden;
+    }
+    .shell {
+      width: min(960px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .hud {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      border-radius: 14px;
+      padding: 10px 16px;
+      backdrop-filter: blur(10px);
+    }
+    .brand {
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--cyan);
+      text-shadow: 0 0 14px rgba(34, 211, 238, 0.55);
+    }
+    .stats { display: flex; gap: 16px; font-variant-numeric: tabular-nums; font-size: 0.95rem; }
+    .stats b { color: var(--lime); }
+    .controls { display: flex; gap: 8px; }
+    button {
+      background: rgba(34, 211, 238, 0.14);
+      color: var(--text);
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease;
+    }
+    button:active { transform: scale(0.96); }
+    .stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      min-height: 300px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65), 0 0 30px rgba(34, 211, 238, 0.12);
+      background: #060811;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: rgba(5, 8, 20, 0.72);
+      backdrop-filter: blur(4px);
+      text-align: center;
+      padding: 20px;
+    }
+    .overlay.hidden { display: none; }
+    .overlay h1 {
+      font-size: clamp(1.6rem, 4vw, 2.8rem);
+      letter-spacing: 0.06em;
+      text-shadow: 0 0 24px rgba(34, 211, 238, 0.6);
+    }
+    .overlay p { max-width: 460px; color: #cbd5e1; font-size: 0.95rem; line-height: 1.5; }
+    .primary {
+      background: linear-gradient(135deg, var(--cyan), #3b82f6);
+      color: #041019;
+      border: none;
+      padding: 12px 26px;
+      font-size: 1rem;
+      font-weight: 800;
+      border-radius: 12px;
+      box-shadow: 0 0 24px rgba(34, 211, 238, 0.45);
+    }
+    .hint { font-size: 0.82rem; color: #94a3b8; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="hud">
+      <div class="brand">GAMEZONE X</div>
+      <div class="stats">
+        <div>SCORE <b id="score">0</b></div>
+        <div>BEST <b id="best">0</b></div>
+        <div>COMBO <b id="combo">x1</b></div>
+      </div>
+      <div class="controls">
+        <button id="soundBtn" type="button">Sound: ON</button>
+        <button id="pauseBtn" type="button">Pause</button>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <canvas id="game"></canvas>
+      <div class="overlay" id="overlay">
+        <h1 id="title">NEON PULSE RUNNER</h1>
+        <p id="subtitle">Jump over crimson barriers, collect cyan cores for combo multipliers, and double-tap or press Space for double jump.</p>
+        <button class="primary" id="startBtn" type="button">PLAY NOW</button>
+      </div>
+    </div>
+    <div class="hint">Controls: Space / W / Up Arrow or Tap/Click Canvas • Double Jump Enabled</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const comboEl = document.getElementById('combo');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const subtitleEl = document.getElementById('subtitle');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const soundBtn = document.getElementById('soundBtn');
+
+    const BEST_KEY = 'gzx_neon_best_v1';
+    let bestScore = Number(localStorage.getItem(BEST_KEY) || 0);
+    bestEl.textContent = bestScore;
+
+    let soundOn = true;
+    let audioCtx = null;
+    function beep(freq = 520, dur = 0.08, type = 'triangle', gainVal = 0.08) {
+      if (!soundOn) return;
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    const W = 960, H = 540, GROUND_Y = 445;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.scale(dpr, dpr);
+
+    let state = 'menu'; // menu | playing | paused | gameover
+    let score = 0, combo = 1, comboTimer = 0, speed = 7.2, shake = 0, spawnTimer = 0, orbTimer = 0, gridOffset = 0;
+    let obstacles = [], orbs = [], particles = [];
+
+    const player = { x: 140, y: GROUND_Y - 46, w: 46, h: 46, vy: 0, jumps: 0, maxJumps: 2, trail: [] };
+
+    function spawnParticles(x, y, color, count = 14) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 2 + Math.random() * 6;
+        particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, color, size: 2 + Math.random() * 4 });
+      }
+    }
+
+    function resetGame() {
+      score = 0; combo = 1; comboTimer = 0; speed = 7.2; shake = 0; spawnTimer = 35; orbTimer = 55;
+      obstacles = []; orbs = []; particles = [];
+      player.y = GROUND_Y - player.h; player.vy = 0; player.jumps = 0; player.trail = [];
+      scoreEl.textContent = 0; comboEl.textContent = 'x1';
+    }
+
+    function jump() {
+      if (state === 'menu' || state === 'gameover') {
+        startGame();
+        return;
+      }
+      if (state !== 'playing') return;
+      if (player.jumps < player.maxJumps) {
+        player.vy = player.jumps === 0 ? -15.2 : -13.4;
+        player.jumps++;
+        beep(player.jumps === 1 ? 440 : 660, 0.09, 'sine', 0.09);
+        spawnParticles(player.x + player.w / 2, player.y + player.h, '#22d3ee', 8);
+      }
+    }
+
+    function startGame() {
+      resetGame();
+      state = 'playing';
+      overlay.classList.add('hidden');
+      pauseBtn.textContent = 'Pause';
+      beep(587, 0.12, 'triangle', 0.08);
+    }
+
+    function gameOver() {
+      state = 'gameover';
+      shake = 18;
+      beep(150, 0.28, 'sawtooth', 0.12);
+      spawnParticles(player.x + player.w / 2, player.y + player.h / 2, '#f43f5e', 28);
+      const finalScore = Math.floor(score);
+      if (finalScore > bestScore) {
+        bestScore = finalScore;
+        localStorage.setItem(BEST_KEY, bestScore);
+        bestEl.textContent = bestScore;
+      }
+      titleEl.textContent = 'RUN TERMINATED';
+      subtitleEl.textContent = `Score: ${finalScore} • Best: ${bestScore} • Tap or press Space to retry.`;
+      startBtn.textContent = 'PLAY AGAIN';
+      overlay.classList.remove('hidden');
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (['Space', 'ArrowUp', 'KeyW'].includes(e.code)) {
+        e.preventDefault();
+        jump();
+      } else if (e.code === 'KeyP' && (state === 'playing' || state === 'paused')) {
+        togglePause();
+      }
+    });
+    canvas.addEventListener('pointerdown', jump);
+    startBtn.addEventListener('click', startGame);
+
+    function togglePause() {
+      if (state === 'playing') {
+        state = 'paused';
+        pauseBtn.textContent = 'Resume';
+        titleEl.textContent = 'PAUSED';
+        subtitleEl.textContent = 'Take a breather—your run is saved.';
+        startBtn.textContent = 'RESUME';
+        overlay.classList.remove('hidden');
+      } else if (state === 'paused') {
+        state = 'playing';
+        pauseBtn.textContent = 'Pause';
+        overlay.classList.add('hidden');
+      }
+    }
+    pauseBtn.addEventListener('click', togglePause);
+    soundBtn.addEventListener('click', () => {
+      soundOn = !soundOn;
+      soundBtn.textContent = `Sound: ${soundOn ? 'ON' : 'OFF'}`;
+    });
+
+    function rectsOverlap(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function update() {
+      if (state !== 'playing') return;
+
+      speed = Math.min(16.5, speed + 0.0028);
+      score += 0.14 * combo;
+      scoreEl.textContent = Math.floor(score);
+
+      if (comboTimer > 0) {
+        comboTimer--;
+        if (comboTimer === 0) { combo = 1; comboEl.textContent = 'x1'; }
+      }
+
+      gridOffset = (gridOffset + speed) % 48;
+
+      player.vy += 0.78;
+      player.y += player.vy;
+      if (player.y >= GROUND_Y - player.h) {
+        player.y = GROUND_Y - player.h;
+        player.vy = 0;
+        player.jumps = 0;
+      }
+      player.trail.push({ x: player.x, y: player.y, alpha: 0.45 });
+      if (player.trail.length > 8) player.trail.shift();
+      player.trail.forEach(t => { t.x -= speed * 0.55; t.alpha *= 0.84; });
+
+      if (--spawnTimer <= 0) {
+        const tall = Math.random() > 0.62;
+        const h = tall ? 78 : 46;
+        const w = tall ? 30 : 42;
+        obstacles.push({ x: W + 30, y: GROUND_Y - h, w, h });
+        spawnTimer = Math.floor(58 + Math.random() * 52 - speed * 1.4);
+      }
+
+      if (--orbTimer <= 0) {
+        orbs.push({ x: W + 30, y: GROUND_Y - (95 + Math.random() * 130), r: 12 });
+        orbTimer = Math.floor(75 + Math.random() * 70);
+      }
+
+      const hitbox = { x: player.x + 6, y: player.y + 6, w: player.w - 12, h: player.h - 12 };
+
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const ob = obstacles[i];
+        ob.x -= speed;
+        if (rectsOverlap(hitbox, ob)) { gameOver(); return; }
+        if (ob.x + ob.w < -40) obstacles.splice(i, 1);
+      }
+
+      for (let i = orbs.length - 1; i >= 0; i--) {
+        const o = orbs[i];
+        o.x -= speed;
+        const box = { x: o.x - o.r, y: o.y - o.r, w: o.r * 2, h: o.r * 2 };
+        if (rectsOverlap(hitbox, box)) {
+          combo = Math.min(8, combo + 1);
+          comboTimer = 260;
+          score += 25 * combo;
+          comboEl.textContent = `x${combo}`;
+          beep(780 + combo * 60, 0.1, 'sine', 0.08);
+          spawnParticles(o.x, o.y, '#a3e635', 12);
+          orbs.splice(i, 1);
+        } else if (o.x < -30) {
+          orbs.splice(i, 1);
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy; p.life -= 0.035;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+      if (shake > 0) shake *= 0.86;
+    }
+
+    function draw() {
+      ctx.save();
+      if (shake > 0.5) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+
+      ctx.fillStyle = '#060811';
+      ctx.fillRect(0, 0, W, H);
+
+      // Perspective synth grid
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.14)';
+      ctx.lineWidth = 1;
+      for (let x = -gridOffset; x < W; x += 48) {
+        ctx.beginPath(); ctx.moveTo(x, GROUND_Y); ctx.lineTo(x - 90, H); ctx.stroke();
+      }
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(0, GROUND_Y); ctx.lineTo(W, GROUND_Y); ctx.stroke();
+
+      // Player trail & core
+      for (const t of player.trail) {
+        ctx.fillStyle = `rgba(34, 211, 238, ${t.alpha * 0.4})`;
+        ctx.fillRect(t.x, t.y, player.w, player.h);
+      }
+      ctx.shadowColor = '#22d3ee';
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(player.x, player.y, player.w, player.h);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(player.x + 26, player.y + 13, 12, 8);
+      ctx.shadowBlur = 0;
+
+      // Obstacles
+      ctx.shadowColor = '#f43f5e';
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = '#f43f5e';
+      for (const ob of obstacles) ctx.fillRect(ob.x, ob.y, ob.w, ob.h);
+      ctx.shadowBlur = 0;
+
+      // Orbs
+      ctx.shadowColor = '#a3e635';
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = '#a3e635';
+      for (const o of orbs) {
+        ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+
+      // Particles
+      for (const p of particles) {
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
 
