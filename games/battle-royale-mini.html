@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GameZone X — Battle Royale Mini</title>
+  <style>
+    :root { --bg: #070b14; --panel: rgba(15, 23, 42, 0.85); --cyan: #22d3ee; --lime: #a3e635; --red: #f43f5e; --amber: #f59e0b; }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    body { background: var(--bg); color: #f8fafc; font-family: system-ui, sans-serif; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+    canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+    .hud {
+      position: fixed; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center; gap: 8px; pointer-events: none; z-index: 5;
+    }
+    .pill {
+      background: var(--panel); border: 1px solid rgba(34,211,238,0.3); border-radius: 10px;
+      padding: 6px 12px; font-size: 0.85rem; font-weight: 700; display: flex; gap: 12px; align-items: center;
+      backdrop-filter: blur(8px);
+    }
+    .pill b { color: var(--lime); }
+    .hp-bar { width: 90px; height: 8px; background: #1e293b; border-radius: 99px; overflow: hidden; }
+    .hp-fill { height: 100%; background: linear-gradient(90deg, #22c55e, #a3e635); width: 100%; transition: width 0.1s; }
+    .overlay {
+      position: fixed; inset: 0; background: rgba(5, 8, 20, 0.82); backdrop-filter: blur(5px);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      text-align: center; padding: 20px; z-index: 10;
+    }
+    .overlay.hidden { display: none; }
+    .overlay h1 { font-size: clamp(1.7rem, 5vw, 2.8rem); color: var(--cyan); text-shadow: 0 0 20px rgba(34,211,238,0.5); letter-spacing: 0.05em; }
+    .overlay p { max-width: 420px; color: #cbd5e1; font-size: 0.95rem; line-height: 1.45; }
+    .btn {
+      background: linear-gradient(135deg, var(--cyan), #3b82f6); color: #041019; border: none;
+      padding: 12px 28px; border-radius: 12px; font-weight: 800; font-size: 1rem; cursor: pointer;
+    }
+    .back { pointer-events: auto; text-decoration: none; color: #e2e8f0; background: var(--panel); border: 1px solid #334155; padding: 6px 10px; border-radius: 8px; font-size: 0.8rem; font-weight: 600; }
+    .touch-ui { position: fixed; bottom: 18px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; z-index: 6; }
+    .joy { width: 112px; height: 112px; border-radius: 50%; background: rgba(15,23,42,0.5); border: 2px solid rgba(34,211,238,0.4); position: relative; pointer-events: auto; }
+    .knob { width: 46px; height: 46px; border-radius: 50%; background: rgba(34,211,238,0.75); position: absolute; top: 31px; left: 31px; }
+    .fire-btn {
+      width: 82px; height: 82px; border-radius: 50%; background: rgba(244,63,94,0.82);
+      border: 3px solid rgba(255,255,255,0.4); color: #fff; font-weight: 800; font-size: 0.85rem;
+      display: flex; align-items: center; justify-content: center; pointer-events: auto;
+    }
+    @media (hover: hover) and (pointer: fine) { .touch-ui { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="pill">
+      <a class="back" href="../index.html">← Hub</a>
+      <span>ALIVE <b id="alive">12</b></span>
+      <span>KILLS <b id="kills">0</b></span>
+      <span>WINS <b id="wins">0</b></span>
+    </div>
+    <div class="pill">
+      <span>HP</span>
+      <div class="hp-bar"><div class="hp-fill" id="hpFill"></div></div>
+      <span>AMMO <b id="ammo">30</b></span>
+    </div>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <div class="touch-ui">
+    <div class="joy" id="joy"><div class="knob" id="knob"></div></div>
+    <div class="fire-btn" id="fireBtn">FIRE</div>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <h1 id="title">BATTLE ROYALE MINI</h1>
+    <p id="sub">12 fighters drop in. Loot green medkits & amber ammo, stay inside the shrinking white circle, and be the last one standing.<br><small>PC: WASD + Mouse Click • Mobile: Left Joystick + FIRE</small></p>
+    <button class="btn" id="startBtn" type="button">DROP IN</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const aliveEl = document.getElementById('alive');
+    const killsEl = document.getElementById('kills');
+    const winsEl = document.getElementById('wins');
+    const hpFill = document.getElementById('hpFill');
+    const ammoEl = document.getElementById('ammo');
+    const overlay = document.getElementById('overlay');
+    const titleEl = document.getElementById('title');
+    const subEl = document.getElementById('sub');
+    const startBtn = document.getElementById('startBtn');
+
+    const WINS_KEY = 'gzx_br_wins_v1';
+    let wins = Number(localStorage.getItem(WINS_KEY) || 0);
+    winsEl.textContent = wins;
+
+    let vw = window.innerWidth, vh = window.innerHeight;
+    function resize() { vw = canvas.width = window.innerWidth; vh = canvas.height = window.innerHeight; }
+    window.addEventListener('resize', resize); resize();
+
+    const WORLD = 2000;
+    let state = 'menu', player, bots, bullets, loot, trees, zone, kills, keys = {}, mouse = { x: vw / 2, y: vh / 2, down: false };
+    let joyVec = { x: 0, y: 0 }, touchFiring = false;
+
+    function rand(a, b) { return a + Math.random() * (b - a); }
+    function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+    function initGame() {
+      kills = 0; killsEl.textContent = 0;
+      player = { x: WORLD / 2 + rand(-300, 300), y: WORLD / 2 + rand(-300, 300), r: 16, hp: 100, maxHp: 100, ammo: 30, angle: 0, cd: 0, alive: true, isPlayer: true };
+      bots = [];
+      for (let i = 0; i < 11; i++) {
+        bots.push({ x: rand(120, WORLD - 120), y: rand(120, WORLD - 120), r: 16, hp: 85, maxHp: 85, angle: rand(0, 6.28), cd: rand(20, 60), alive: true, isPlayer: false, wanderAngle: rand(0, 6.28), wanderT: 60 });
+      }
+      bullets = []; loot = []; trees = [];
+      for (let i = 0; i < 28; i++) trees.push({ x: rand(100, WORLD - 100), y: rand(100, WORLD - 100), r: rand(28, 46) });
+      for (let i = 0; i < 18; i++) loot.push({ x: rand(150, WORLD - 150), y: rand(150, WORLD - 150), type: Math.random() > 0.45 ? 'ammo' : 'med' });
+      zone = { x: WORLD / 2 + rand(-180, 180), y: WORLD / 2 + rand(-180, 180), r: 1200, minR: 120, shrinkRate: 0.16 };
+      state = 'playing';
+      overlay.classList.add('hidden');
+    }
+
+    startBtn.addEventListener('click', initGame);
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+    canvas.addEventListener('mousedown', () => mouse.down = true);
+    window.addEventListener('mouseup', () => mouse.down = false);
+
+    // Touch Joystick
+    const joy = document.getElementById('joy'), knob = document.getElementById('knob'), fireBtn = document.getElementById('fireBtn');
+    let joyId = null;
+    joy.addEventListener('touchstart', e => { e.preventDefault(); joyId = e.changedTouches[0].identifier; });
+    joy.addEventListener('touchmove', e => {
+      e.preventDefault();
+      for (const t of e.changedTouches) if (t.identifier === joyId) {
+        const rect = joy.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+        const dx = t.clientX - cx, dy = t.clientY - cy, m = Math.min(36, Math.hypot(dx, dy));
+        const a = Math.atan2(dy, dx);
+        knob.style.left = (33 + Math.cos(a) * m) + 'px'; knob.style.top = (33 + Math.sin(a) * m) + 'px';
+        joyVec.x = Math.cos(a) * (m / 36); joyVec.y = Math.sin(a) * (m / 36);
+      }
+    });
+    const endJoy = () => { joyId = null; joyVec.x = 0; joyVec.y = 0; knob.style.left = '31px'; knob.style.top = '31px'; };
+    joy.addEventListener('touchend', endJoy); joy.addEventListener('touchcancel', endJoy);
+    fireBtn.addEventListener('touchstart', e => { e.preventDefault(); touchFiring = true; });
+    fireBtn.addEventListener('touchend', e => { e.preventDefault(); touchFiring = false; });
+
+    function fire(ent, angle, speed = 13, dmg = 18) {
+      bullets.push({ x: ent.x + Math.cos(angle) * (ent.r + 8), y: ent.y + Math.sin(angle) * (ent.r + 8), vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, owner: ent, dmg, life: 70 });
+    }
+
+    function keepOutOfTrees(ent) {
+      for (const t of trees) {
+        const d = dist(ent, t), min = ent.r + t.r;
+        if (d < min && d > 0) { const a = Math.atan2(ent.y - t.y, ent.x - t.x); ent.x = t.x + Math.cos(a) * min; ent.y = t.y + Math.sin(a) * min; }
+      }
+      ent.x = Math.max(ent.r, Math.min(WORLD - ent.r, ent.x));
+      ent.y = Math.max(ent.r, Math.min(WORLD - ent.r, ent.y));
+    }
+
+    function update() {
+      if (state !== 'playing') return;
+      if (zone.r > zone.minR) zone.r -= zone.shrinkRate;
+
+      // Player movement
+      let mx = joyVec.x, my = joyVec.y;
+      if (keys['KeyW'] || keys['ArrowUp']) my -= 1;
+      if (keys['KeyS'] || keys['ArrowDown']) my += 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+      const ml = Math.hypot(mx, my);
+      if (ml > 0) { player.x += (mx / ml) * 3.8; player.y += (my / ml) * 3.8; }
+      keepOutOfTrees(player);
+
+      // Aiming
+      if (touchFiring || Math.hypot(joyVec.x, joyVec.y) > 0.1) {
+        let nearest = null, bestD = 420;
+        for (const b of bots) if (b.alive) { const d = dist(player, b); if (d < bestD) { bestD = d; nearest = b; } }
+        player.angle = nearest ? Math.atan2(nearest.y - player.y, nearest.x - player.x) : Math.atan2(joyVec.y, joyVec.x);
+      } else {
+        player.angle = Math.atan2(mouse.y - vh / 2, mouse.x - vw / 2);
+      }
+
+      if (player.cd > 0) player.cd--;
+      if ((mouse.down || touchFiring) && player.cd <= 0 && player.ammo > 0) {
+        fire(player, player.angle, 14, 22);
+        player.ammo--; player.cd = 11;
+      }
+
+      // Zone damage for player
+      if (dist(player, zone) > zone.r) player.hp -= 0.08;
+
+      // Loot pickup
+      for (let i = loot.length - 1; i >= 0; i--) {
+        if (dist(player, loot[i]) < player.r + 16) {
+          if (loot[i].type === 'med') player.hp = Math.min(player.maxHp, player.hp + 35);
+          else player.ammo += 20;
+          loot.splice(i, 1);
+        }
+      }
+
+      // Bots AI
+      const all = [player, ...bots.filter(b => b.alive)];
+      for (const b of bots) {
+        if (!b.alive) continue;
+        if (dist(b, zone) > zone.r - 40) {
+          const a = Math.atan2(zone.y - b.y, zone.x - b.x);
+          b.x += Math.cos(a) * 2.5; b.y += Math.sin(a) * 2.5; b.angle = a;
+        } else {
+          if (--b.wanderT <= 0) { b.wanderAngle = rand(0, 6.28); b.wanderT = rand(50, 120); }
+          b.x += Math.cos(b.wanderAngle) * 1.9; b.y += Math.sin(b.wanderAngle) * 1.9;
+        }
+        keepOutOfTrees(b);
+        if (dist(b, zone) > zone.r) b.hp -= 0.08;
+
+        let target = null, td = 360;
+        for (const o of all) if (o !== b && o.alive) { const d = dist(b, o); if (d < td) { td = d; target = o; } }
+        if (target) {
+          b.angle = Math.atan2(target.y - b.y, target.x - b.x);
+          if (--b.cd <= 0) { fire(b, b.angle + rand(-0.14, 0.14), 10.5, 11); b.cd = rand(28, 52); }
+        }
+        if (b.hp <= 0) b.alive = false;
+      }
+
+      // Bullets
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const bl = bullets[i];
+        bl.x += bl.vx; bl.y += bl.vy; bl.life--;
+        let hit = bl.life <= 0;
+        for (const t of trees) if (dist(bl, t) < t.r) hit = true;
+        if (!hit) {
+          for (const e of all) {
+            if (e !== bl.owner && e.alive && dist(bl, e) < e.r + 4) {
+              e.hp -= bl.dmg; hit = true;
+              if (e.hp <= 0) {
+                e.alive = false;
+                if (bl.owner === player && !e.isPlayer) { kills++; killsEl.textContent = kills; }
+              }
+              break;
+            }
+          }
+        }
+        if (hit) bullets.splice(i, 1);
+      }
+
+      const aliveCount = (player.hp > 0 ? 1 : 0) + bots.filter(b => b.alive).length;
+      aliveEl.textContent = aliveCount;
+      hpFill.style.width = Math.max(0, player.hp) + '%';
+      ammoEl.textContent = player.ammo;
+
+      if (player.hp <= 0) {
+        state = 'over';
+        titleEl.textContent = 'ELIMINATED';
+        subEl.textContent = `Finish: #${aliveCount + 1} • Kills: ${kills}`;
+        startBtn.textContent = 'DROP AGAIN';
+        overlay.classList.remove('hidden');
+      } else if (aliveCount === 1) {
+        state = 'win'; wins++; localStorage.setItem(WINS_KEY, wins); winsEl.textContent = wins;
+        titleEl.textContent = 'WINNER WINNER!';
+        subEl.textContent = `Victory Royale • Kills: ${kills} • Total Wins: ${wins}`;
+        startBtn.textContent = 'PLAY AGAIN';
+        overlay.classList.remove('hidden');
+      }
+    }
+
+    function draw() {
+      ctx.fillStyle = '#0f1b24';
+      ctx.fillRect(0, 0, vw, vh);
+      if (!player) return;
+
+      const camX = player.x - vw / 2, camY = player.y - vh / 2;
+      ctx.save();
+      ctx.translate(-camX, -camY);
+
+      // Map grass grid
+      ctx.fillStyle = '#14261c';
+      ctx.fillRect(0, 0, WORLD, WORLD);
+      ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+      for (let x = 0; x <= WORLD; x += 100) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD); ctx.stroke(); }
+      for (let y = 0; y <= WORLD; y += 100) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD, y); ctx.stroke(); }
+
+      // Loot
+      for (const l of loot) {
+        ctx.fillStyle = l.type === 'med' ? '#22c55e' : '#f59e0b';
+        ctx.fillRect(l.x - 9, l.y - 9, 18, 18);
+        ctx.fillStyle = '#070b14';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(l.type === 'med' ? '+' : 'A', l.x - 4, l.y + 4);
+      }
+
+      // Trees / Cover
+      for (const t of trees) {
+        ctx.fillStyle = '#1e3a2f'; ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#2d5a47'; ctx.lineWidth = 3; ctx.stroke();
+      }
+
+      // Safe Zone Circle
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(zone.x, zone.y, zone.r, 0, Math.PI * 2); ctx.stroke();
+
+      // Bots
+      for (const b of bots) if (b.alive) {
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.angle);
+        ctx.fillStyle = '#f43f5e'; ctx.beginPath(); ctx.arc(0, 0, b.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(8, -3, 14, 6);
+        ctx.restore();
+      }
+
+      // Player
+      ctx.save(); ctx.translate(player.x, player.y); ctx.rotate(player.angle);
+      ctx.fillStyle = '#22d3ee'; ctx.beginPath(); ctx.arc(0, 0, player.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.fillRect(8, -3, 16, 6);
+      ctx.restore();
+
+      // Bullets
+      ctx.fillStyle = '#fde047';
+      for (const bl of bullets) { ctx.beginPath(); ctx.arc(bl.x, bl.y, 4, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+
+      // Minimap
+      const ms = 110, mx = vw - ms - 12, my = vh - ms - 12;
+      ctx.fillStyle = 'rgba(7,11,20,0.75)'; ctx.fillRect(mx, my, ms, ms);
+      ctx.strokeStyle = 'rgba(34,211,238,0.4)'; ctx.strokeRect(mx, my, ms, ms);
+      const sc = ms / WORLD;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(mx + zone.x * sc, my + zone.y * sc, zone.r * sc, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#f43f5e';
+      for (const b of bots) if (b.alive) ctx.fillRect(mx + b.x * sc - 2, my + b.y * sc - 2, 4, 4);
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(mx + player.x * sc - 2.5, my + player.y * sc - 2.5, 5, 5);
+    }
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+    loop();
+  </script>
+</body>
+</html>
